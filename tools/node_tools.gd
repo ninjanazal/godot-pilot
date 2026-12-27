@@ -4,6 +4,7 @@ extends RefCounted;
 
 const Tool := preload("../core/tool.gd");
 const ToolRegistry := preload("../core/tool_registry.gd");
+const ScenePaths := preload("scene_paths.gd");
 const Values := preload("values.gd");
 
 const SCENE_TYPES: Array[String] = ["tscn", "scn"];
@@ -39,7 +40,7 @@ func register(registry: ToolRegistry) -> void:
 	tool.require("parent", "string", NODE_HELP);
 	tool.allow("type", "string", "Node class, e.g. \"Sprite2D\". Give this or scene.");
 	tool.allow("scene", "string", "res:// path of a scene to instance.");
-	tool.allow("name", "string");
+	tool.allow("name", "string", "Default: the class or scene name.");
 
 	tool = registry.add("Nodes", "node_remove", _remove);
 	tool.description = "Remove a node and its children. Can be undone.";
@@ -47,19 +48,22 @@ func register(registry: ToolRegistry) -> void:
 	tool.require("node", "string", NODE_HELP);
 
 	tool = registry.add("Nodes", "node_rename", _rename);
-	tool.description = "Rename a node. Can be undone.";
+	tool.description = "Rename a node, and update the paths and animations that point to it. Can be undone.";
 	tool.godot_api = "EditorUndoRedoManager, Node.name";
 	tool.require("node", "string", NODE_HELP);
-	tool.require("name", "string");
+	tool.require("name", "string", "New name, without a path.");
 
 	tool = registry.add("Nodes", "node_reparent", _reparent);
-	tool.description = "Move a node to another parent, keeping its global transform. Can be undone.";
+	tool.description = (
+		"Move a node to another parent, keeping its global transform, and update the paths and animations "
+		+ "that point to it. Can be undone."
+	);
 	tool.godot_api = "EditorUndoRedoManager, Node.reparent";
 	tool.require("node", "string", NODE_HELP);
 	tool.require("parent", "string", NODE_HELP);
 	tool.allow("index", "integer", "Position among the new siblings. Default: last.");
 
-	tool = registry.add("Nodes", "edit_undo", _undo_last);
+	tool = registry.add("Nodes", "edit_undo", undo_last);
 	tool.description = "Undo the last change to the scene being edited, whoever made it.";
 	tool.godot_api = "UndoRedo.undo";
 
@@ -67,16 +71,15 @@ func register(registry: ToolRegistry) -> void:
 	tool.description = "Redo the last undone change.";
 	tool.godot_api = "UndoRedo.redo";
 
-	registry.add_gap("Nodes", "Renaming or moving a node does not update NodePaths or animation tracks.");
-	registry.add_gap("Nodes", "After edit_undo, redo with edit_redo: the editor's own Redo does not know about it.");
-	registry.add_gap("Nodes", "Signals, groups, resources and the insides of scene instances have no tools yet.");
+	registry.add_limit("Nodes", "Paths written in scripts, such as $Player, are not changed when a node is renamed.");
+	registry.add_limit("Nodes", "After edit_undo, redo with edit_redo: the editor's own Redo does not know about it.");
 
 
 func _get_properties(arguments: Dictionary) -> Dictionary:
-	var node := _find(arguments["node"]);
+	var node := find(arguments["node"]);
 
 	if (node == null):
-		return _not_found(arguments["node"]);
+		return not_found(arguments["node"]);
 
 	var wanted: Array = arguments.get("names", []);
 	var values := {};
@@ -99,43 +102,28 @@ func _get_properties(arguments: Dictionary) -> Dictionary:
 
 
 func _set_properties(arguments: Dictionary) -> Dictionary:
-	var node := _find(arguments["node"]);
+	var node := find(arguments["node"]);
 
 	if (node == null):
-		return _not_found(arguments["node"]);
+		return not_found(arguments["node"]);
 
-	var root := EditorInterface.get_edited_scene_root();
+	var problem := ownership_problem(node);
 
-	if (node != root and node.owner != root and not root.is_editable_instance(node.owner)):
-		return Tool.fail("This node belongs to a scene instance. Open that scene instead.");
+	if (problem != ""):
+		return Tool.fail(problem);
 
 	var values: Dictionary = arguments["values"];
 
-	if (values.is_empty()):
-		return Tool.fail("values is empty.");
+	if (values.has("name")):
+		return Tool.fail("Use node_rename to change the name.");
 
-	var known := {};
+	var result := Values.convert_all(node, values);
 
-	for property in node.get_property_list():
-		known[property["name"]] = property;
+	if (not result["ok"]):
+		return result;
 
-	var converted := {};
-
-	for name: String in values:
-		if (name == "name"):
-			return Tool.fail("Use node_rename to change the name.");
-
-		if (not known.has(name)):
-			return Tool.fail("%s has no property '%s'." % [node.get_class(), name]);
-
-		var result := Values.from_json(values[name], known[name], node.get(name));
-
-		if (not result["ok"]):
-			return result;
-
-		converted[name] = result["data"];
-
-	_begin("Set %s of %s" % [", ".join(values.keys()), node.name]);
+	var converted: Dictionary = result["data"];
+	begin("Set %s of %s" % [", ".join(values.keys()), node.name]);
 
 	for name: String in converted:
 		_undo.add_do_property(node, name, converted[name]);
@@ -150,11 +138,21 @@ func _set_properties(arguments: Dictionary) -> Dictionary:
 	return Tool.ok({"properties": now});
 
 
+## Returns an empty string when changes to the node are saved with this scene.
+func ownership_problem(node: Node) -> String:
+	var root := EditorInterface.get_edited_scene_root();
+
+	if (node == root or node.owner == root or root.is_editable_instance(node.owner)):
+		return "";
+
+	return "This node belongs to a scene instance. Open that scene instead.";
+
+
 func _add(arguments: Dictionary) -> Dictionary:
-	var parent := _find(arguments["parent"]);
+	var parent := find(arguments["parent"]);
 
 	if (parent == null):
-		return _not_found(arguments["parent"]);
+		return not_found(arguments["parent"]);
 
 	var problem := _structure_problem(parent, true);
 
@@ -181,7 +179,7 @@ func _add(arguments: Dictionary) -> Dictionary:
 	if (wanted != ""):
 		node.name = wanted;
 
-	_begin("Add %s" % node.name);
+	begin("Add %s" % node.name);
 	_undo.add_do_method(parent, "add_child", node, true);
 	_undo.add_do_property(node, "owner", root);
 	_undo.add_do_reference(node);
@@ -219,10 +217,10 @@ func _instance(path: String) -> Dictionary:
 
 
 func _remove(arguments: Dictionary) -> Dictionary:
-	var node := _find(arguments["node"]);
+	var node := find(arguments["node"]);
 
 	if (node == null):
-		return _not_found(arguments["node"]);
+		return not_found(arguments["node"]);
 
 	var problem := _structure_problem(node, false);
 
@@ -230,7 +228,7 @@ func _remove(arguments: Dictionary) -> Dictionary:
 		return Tool.fail(problem);
 
 	var parent := node.get_parent();
-	_begin("Remove %s" % node.name);
+	begin("Remove %s" % node.name);
 	_undo.add_do_method(parent, "remove_child", node);
 	_undo.add_undo_method(parent, "add_child", node);
 	_undo.add_undo_method(parent, "move_child", node, node.get_index());
@@ -242,10 +240,10 @@ func _remove(arguments: Dictionary) -> Dictionary:
 
 
 func _rename(arguments: Dictionary) -> Dictionary:
-	var node := _find(arguments["node"]);
+	var node := find(arguments["node"]);
 
 	if (node == null):
-		return _not_found(arguments["node"]);
+		return not_found(arguments["node"]);
 
 	var problem := "" if (node == EditorInterface.get_edited_scene_root()) else _structure_problem(node, false);
 
@@ -260,20 +258,27 @@ func _rename(arguments: Dictionary) -> Dictionary:
 	if (node.get_parent().has_node(name) and node.get_parent().get_node(name) != node):
 		return Tool.fail("A sibling is already called '%s'." % name);
 
-	_begin("Rename %s to %s" % [node.name, name]);
+	begin("Rename %s to %s" % [node.name, name]);
 	_undo.add_do_property(node, "name", name);
 	_undo.add_undo_property(node, "name", node.name);
+	var root := EditorInterface.get_edited_scene_root();
+	var place := ScenePaths.names_between(root, node);
+
+	if (node != root):
+		place[-1] = name;
+
+	var updated := ScenePaths.new(root, node, place).add_to(_undo);
 	_undo.commit_action();
 
-	return Tool.ok({"path": str(EditorInterface.get_edited_scene_root().get_path_to(node))});
+	return Tool.ok({"path": str(root.get_path_to(node)), "updated_paths": updated});
 
 
 func _reparent(arguments: Dictionary) -> Dictionary:
-	var node := _find(arguments["node"]);
-	var parent := _find(arguments["parent"]);
+	var node := find(arguments["node"]);
+	var parent := find(arguments["parent"]);
 
 	if (node == null or parent == null):
-		return _not_found(arguments["node"] if (node == null) else arguments["parent"]);
+		return not_found(arguments["node"] if (node == null) else arguments["parent"]);
 
 	var problem := _structure_problem(node, false);
 
@@ -293,7 +298,7 @@ func _reparent(arguments: Dictionary) -> Dictionary:
 
 	var last := parent.get_child_count() - (1 if (parent == old_parent) else 0);
 	var index: int = clampi(arguments.get("index", last), 0, last);
-	_begin("Move %s" % node.name);
+	begin("Move %s" % node.name);
 
 	if (parent != old_parent):
 		_undo.add_do_method(node, "reparent", parent);
@@ -306,12 +311,15 @@ func _reparent(arguments: Dictionary) -> Dictionary:
 	if (node is Node2D or node is Node3D):
 		_undo.add_undo_property(node, "transform", node.transform);
 
+	var root := EditorInterface.get_edited_scene_root();
+	var place := ScenePaths.names_between(root, parent) + PackedStringArray([str(node.name)]);
+	var updated := ScenePaths.new(root, node, place).add_to(_undo);
 	_undo.commit_action();
 
-	return Tool.ok({"path": str(EditorInterface.get_edited_scene_root().get_path_to(node))});
+	return Tool.ok({"path": str(root.get_path_to(node)), "updated_paths": updated});
 
 
-func _undo_last(_arguments: Dictionary) -> Dictionary:
+func undo_last(_arguments: Dictionary) -> Dictionary:
 	var history := _history();
 
 	if (history == null or not history.has_undo()):
@@ -340,11 +348,11 @@ func _history() -> UndoRedo:
 	return _undo.get_history_undo_redo(_undo.get_object_history_id(root)) if (root != null) else null;
 
 
-func _begin(title: String) -> void:
+func begin(title: String) -> void:
 	_undo.create_action("Pilot: " + title, UndoRedo.MERGE_DISABLE, EditorInterface.get_edited_scene_root());
 
 
-func _find(path: String) -> Node:
+func find(path: String) -> Node:
 	var root := EditorInterface.get_edited_scene_root();
 
 	if (root == null or path == "" or path.begins_with("/") or path.contains("..")):
@@ -353,7 +361,7 @@ func _find(path: String) -> Node:
 	return root.get_node_or_null(path);
 
 
-func _not_found(path: String) -> Dictionary:
+func not_found(path: String) -> Dictionary:
 	if (EditorInterface.get_edited_scene_root() == null):
 		return Tool.fail("No scene is open. Use scene_open first.");
 

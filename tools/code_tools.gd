@@ -4,17 +4,22 @@ extends RefCounted;
 
 const Tool := preload("../core/tool.gd");
 const ToolRegistry := preload("../core/tool_registry.gd");
+const CodeRunner := preload("../core/code_runner.gd");
+const DebuggerBridge := preload("../core/debugger_bridge.gd");
 const LogBuffer := preload("../core/log_buffer.gd");
 const Values := preload("values.gd");
 
 const CODE_TYPES: Array[String] = ["gd", "gdshader", "gdshaderinc"];
 const PATH_HELP := "res:// path of a .gd, .gdshader or .gdshaderinc file.";
-const WRAPPER := "@tool\nextends RefCounted\n\n\nfunc run():\n%s\n%sreturn null\n";
+const PLACES: Array[String] = ["editor", "game"];
+const GAME_TIMEOUT_MSEC := 30_000;
 
+var _bridge: DebuggerBridge;
 var _editor_log: LogBuffer;
 
 
-func _init(editor_log: LogBuffer) -> void:
+func _init(bridge: DebuggerBridge, editor_log: LogBuffer) -> void:
+	_bridge = bridge;
 	_editor_log = editor_log;
 
 
@@ -30,29 +35,38 @@ func register(registry: ToolRegistry) -> void:
 	tool.allow("to_line", "integer", "Last line.");
 
 	tool = registry.add("Code", "code_write", _write);
-	tool.description = "Write a whole script or shader file, creating it if needed. The user must allow it.";
+	tool.description = (
+		"Write a whole script or shader file, creating it if needed, and report GDScript errors. "
+		+ "The user must allow it."
+	);
 	tool.godot_api = "FileAccess, EditorFileSystem.update_file";
 	tool.risk = Tool.Risk.ASK;
 	tool.require("path", "string", PATH_HELP);
-	tool.require("content", "string");
+	tool.require("content", "string", "The whole new text of the file.");
+
+	tool = registry.add("Code", "code_check", _check);
+	tool.description = "Find GDScript errors, with file and line, in one script or in the whole project.";
+	tool.godot_api = "ResourceLoader.load";
+	tool.read_only = true;
+	tool.allow("path", "string", "res:// path of a .gd file. Default: every script outside addons.");
 
 	tool = registry.add("Code", "code_open", _open);
 	tool.description = "Show a script in the script editor.";
 	tool.godot_api = "EditorInterface.edit_script";
 	tool.require("path", "string", PATH_HELP);
-	tool.allow("line", "integer");
+	tool.allow("line", "integer", "Line to jump to, counted from 1.");
 
 	tool = registry.add("Code", "code_run", _run);
 	tool.description = (
-		"Run GDScript inside the editor. The code is a function body: use return to give back a value, "
-		+ "and EditorInterface to reach the editor. The user must allow it."
+		"Run GDScript inside the editor or the running game. The code is a function body: use return to give back a value, "
+		+ "and EditorInterface to reach the editor. It has 30 seconds. The user must allow it."
 	);
 	tool.godot_api = "GDScript.reload";
 	tool.risk = Tool.Risk.ASK;
-	tool.require("code", "string");
+	tool.require("code", "string", "Function body, e.g. \"return 6 * 7\".");
+	tool.allow("where", "string", "Default editor.", PLACES);
 
-	registry.add_gap("Code", "code_write does not report GDScript errors in the file it wrote yet.");
-	registry.add_gap("Code", "code_run works in the editor, not in the game, and its changes may not be undoable.");
+	registry.add_limit("Code", "Undo only covers what code_run does through the editor's undo history.");
 
 
 func _read(arguments: Dictionary) -> Dictionary:
@@ -96,7 +110,9 @@ func _write(arguments: Dictionary) -> Dictionary:
 	EditorInterface.get_resource_filesystem().update_file(path);
 	editor.reload_open_files();
 
-	return Tool.ok("Wrote %s." % path);
+	var errors := _errors_in(path) if (path.get_extension() == "gd") else "";
+
+	return Tool.ok("Wrote %s.%s" % [path, "" if (errors == "") else " It has errors:\n" + errors]);
 
 
 func _open(arguments: Dictionary) -> Dictionary:
@@ -120,28 +136,64 @@ func _open(arguments: Dictionary) -> Dictionary:
 
 
 func _run(arguments: Dictionary) -> Dictionary:
-	var code: String = arguments["code"];
+	if (arguments.get("where", "editor") == "game"):
+		return await _bridge.request_game("code", {"code": arguments["code"]}, GAME_TIMEOUT_MSEC);
 
-	# GDScript refuses mixed indentation, so the wrapper follows the code.
-	var unit := "    " if (code.contains("\n ") or code.begins_with(" ")) else "\t";
-	var script := GDScript.new();
-	script.source_code = WRAPPER % [code.indent(unit), unit];
+	return await CodeRunner.run(arguments["code"], _editor_log);
+
+
+func _check(arguments: Dictionary) -> Dictionary:
+	var paths: Array[String] = [];
+
+	if (arguments.has("path")):
+		var problem := _existing_problem(arguments["path"], ["gd"]);
+
+		if (problem != ""):
+			return Tool.fail(problem);
+
+		paths.append(arguments["path"]);
+	else:
+		_collect_scripts(EditorInterface.get_resource_filesystem().get_filesystem(), paths);
+
+	var errors := {};
+
+	for path in paths:
+		var found := _errors_in(path);
+
+		if (found != ""):
+			errors[path] = found;
+
+	return Tool.ok({"checked": paths.size(), "errors": errors});
+
+
+func _collect_scripts(folder: EditorFileSystemDirectory, paths: Array[String]) -> void:
+	# Other people's code. A single file there can still be checked by its path.
+	if (folder.get_path() == "res://addons/"):
+		return;
+
+	for i in folder.get_file_count():
+		if (folder.get_file_path(i).get_extension() == "gd"):
+			paths.append(folder.get_file_path(i));
+
+	for i in folder.get_subdir_count():
+		_collect_scripts(folder.get_subdir(i), paths);
+
+
+## Loads a fresh copy, so the one in use stays as it is, and returns what Godot says about it.
+func _errors_in(path: String) -> String:
 	var before := _editor_log.last_id();
+	var script := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE) as GDScript;
 
-	if (script.reload() != OK):
-		return Tool.fail("The code does not compile (line numbers are 5 too high):\n" + _new_lines(before));
+	if (script != null and script.can_instantiate()):
+		return "";
 
-	var value: Variant = await script.new().run();
+	var errors := _editor_log.read(before).filter(func(line: Dictionary) -> bool: return line["level"] == "error");
 
-	return Tool.ok({"returned": Values.to_json(value), "output": _new_lines(before)});
-
-
-func _new_lines(after_id: int) -> String:
-	return "\n".join(_editor_log.read(after_id).map(func(line: Dictionary) -> String: return line["text"]));
+	return "\n".join(errors.map(func(line: Dictionary) -> String: return line["text"]));
 
 
-func _existing_problem(path: String) -> String:
-	var problem := Values.path_problem(path, CODE_TYPES);
+func _existing_problem(path: String, types := CODE_TYPES) -> String:
+	var problem := Values.path_problem(path, types);
 
 	if (problem == "" and not FileAccess.file_exists(path)):
 		return "No file at %s." % path;

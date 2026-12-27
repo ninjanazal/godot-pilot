@@ -17,8 +17,8 @@ const MAX_SESSIONS := 100;
 const TTL_MSEC := 300_000;
 const INSTRUCTIONS := (
 	"Controls the Godot editor that has this project open. Scene edits go through the editor's undo history. "
-	+ "Writing files, saving scenes and running code wait for the user to allow them in the Godot Pilot dock. "
-	+ "The dock does not show your messages: call note to show the user a question or your reasoning."
+	+"Writing files, saving scenes and running code wait for the user to allow them in the Godot Pilot dock. "
+	+"The dock does not show your messages: call note to show your reasoning, and ask_user to ask something."
 );
 
 var token := "";
@@ -140,10 +140,16 @@ func _call_tool(
 	if (arguments is not Dictionary):
 		return _error(200, id, -32602, "arguments must be an object");
 
-	var outcome: Dictionary = await _runner.run(tool, arguments, client, context);
+	var outcome: Dictionary = await _runner.run(tool , arguments, client, context);
+
+	var content := [ {"type": "text", "text": outcome["text"]}];
+
+	if (outcome.has("image")):
+		var data := Marshalls.raw_to_base64(outcome["image"]);
+		content.append({"type": "image", "data": data, "mimeType": "image/png"});
 
 	return _result(id, {
-		"content": [{"type": "text", "text": outcome["text"]}],
+		"content": content,
 		"isError": outcome["is_error"],
 	}, modern);
 

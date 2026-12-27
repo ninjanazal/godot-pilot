@@ -1,7 +1,8 @@
 # godot-pilot
 
 An editor plugin for Godot that lets AI agents work in your open project through [MCP](https://modelcontextprotocol.io).
-Agents can read and change scenes, edit scripts, play the game, read its logs and monitors, and use breakpoints.
+Agents can read and change scenes, signals and resources, edit and check scripts, play the game, see it, send it input,
+read its logs and monitors, and use breakpoints.
 You watch it all in a dock and decide on the risky calls.
 
 It is written in GDScript with no other dependencies, so the same files are meant for standard and .NET builds.
@@ -10,7 +11,7 @@ Tested with Godot 4.8 (.NET).
 ## Install
 
 1. Put this repository in your project as `addons/godot_pilot`, with the underscore.
-2. Turn on **Godot Pilot** in *Project > Project Settings > Plugins*. This also adds an autoload that answers from
+2. Turn on **Godot Pilot** in *Project > Project Settings > Plugins*. This also adds a first autoload that answers from
    inside the running game. It removes itself when no debugger is attached, such as in an exported game.
 3. Open the **Pilot** dock beside the Scene tab. *Agents* has the text to copy for your agent.
 
@@ -18,18 +19,24 @@ To remove it, turn the plugin off, delete the folder, and remove the server from
 
 ## The dock
 
-- **Live** shows every call with its arguments, result and duration, and the calls waiting for you.
-- **Coverage** lists every tool, the Godot API behind it, and what is still missing.
+It starts beside the Scene tab. Move it to any side, the bottom panel, the main screen or its own window from the dock's
+menu; the tabs rearrange to fit. Its colors, fonts and icons come from your editor theme, and change with it.
+
+- **Live** shows every call with its arguments, result and duration, and the calls and questions waiting for you.
+- **Coverage** starts with how much of the engine agents can reach, counted from `ClassDB` in your Godot, and lists what
+  is out of reach. Below it, every tool is described with its arguments, the Godot API behind it, and known gaps. Type
+  in the filter to find a tool, and hover one to see an example request.
 - **Agents** shows the server, the agents seen lately, and how to connect or disconnect one.
 
 ## What needs your permission
 
 | Runs at once | Waits for you |
 |---|---|
-| Reading, scene edits you can undo, play, stop, debugging | Writing files, saving scenes, running code |
+| Reading, scene edits you can undo, play, stop, debugging | Writing files, saving scenes and resources, running code, `engine_set`, `engine_call`, `debug_evaluate`, `breakpoint_condition` |
 
-A call without an answer is denied after 50 seconds. *Always allow* applies to one tool in this project.
-Always allowing `code_write` or `code_run` lets an agent do anything you can do on this computer.
+A call without an answer is denied after 50 seconds. *Always allow* applies to one tool in this project;
+tick *Ask first* in the Coverage tab to be asked again. *Ask for all* and *Allow all* there change every tool.
+Always allowing `code_write`, `code_run`, `engine_set`, `engine_call`, `debug_evaluate` or `breakpoint_condition` lets an agent do anything you can do on this computer.
 
 Playing can save open scenes first, if the editor setting *Save Before Running* is on.
 
@@ -41,7 +48,7 @@ Two open editors need different ports. The server speaks MCP 2026-07-28, 2025-11
 
 ## Limits
 
-- MCP does not carry your prompts or the agent's reasoning. An agent has to call `note` to show them in *Live*.
+- MCP does not carry your prompts or the agent's reasoning. An agent has to call `note` to show them in *Live*, and `ask_user` to ask you something there.
 - The code and debugger tools are for GDScript. C# files are left alone.
 - An agent can be connected without a call in the last minutes, because MCP no longer has sessions.
 

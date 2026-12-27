@@ -63,6 +63,10 @@ func read(after_id := 0) -> Array[Dictionary]:
 	return lines;
 
 
+func text_after(id: int) -> String:
+	return "\n".join(read(id).map(func(line: Dictionary) -> String: return line["text"]));
+
+
 ## Returns the lines and forgets them.
 func take() -> Array[Dictionary]:
 	_mutex.lock();

@@ -1,6 +1,6 @@
 @tool
 extends RefCounted;
-## Every tool and every known gap, in the order they were added.
+## Every tool and every known gap or limit, in the order they were added.
 
 const Tool := preload("tool.gd");
 
@@ -20,7 +20,12 @@ func add(area: String, name: String, handler: Callable) -> Tool:
 
 
 func add_gap(area: String, text: String) -> void:
-	gaps.append({"area": area, "text": text});
+	gaps.append({"area": area, "text": text, "fixed": false});
+
+
+## Something Godot or MCP does not allow, so no tool can add it.
+func add_limit(area: String, text: String) -> void:
+	gaps.append({"area": area, "text": text, "fixed": true});
 
 
 func to_mcp() -> Array:

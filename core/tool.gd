@@ -24,12 +24,18 @@ var risk: Risk = Risk.FREE;
 var read_only := false;
 var properties: Dictionary = {};
 var required: Array = [];
-## Takes the arguments and returns ok() or fail(). It may await.
+## Takes the arguments, and the caller's context if it has a second parameter.
+## Returns ok() or fail(). It may await.
 var handler: Callable;
 
 
 static func ok(data: Variant) -> Dictionary:
 	return {"ok": true, "data": data};
+
+
+## A PNG the agent gets to see.
+static func ok_image(png: PackedByteArray) -> Dictionary:
+	return {"ok": true, "data": "Image, %d KB." % (png.size() / 1024), "image": png};
 
 
 static func fail(message: String) -> Dictionary:
@@ -43,7 +49,8 @@ func require(argument: String, type: String, help := "") -> void:
 
 ## Adds an optional argument.
 func allow(argument: String, type: String, help := "", choices: Array[String] = []) -> void:
-	var rule := {"type": type};
+	# "any" takes every JSON value, which a schema says by leaving the type out.
+	var rule := {"type": type} if (type != "any") else {};
 
 	if (help != ""):
 		rule["description"] = help;

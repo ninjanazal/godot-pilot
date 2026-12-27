@@ -87,6 +87,32 @@ static func from_json(value: Variant, property: Dictionary, current: Variant) ->
 	return Tool.ok(parsed) if (typeof(parsed) == type) else wrong;
 
 
+## Converts a set of values for the properties of one object.
+static func convert_all(object: Object, values: Dictionary) -> Dictionary:
+	if (values.is_empty()):
+		return Tool.fail("values is empty.");
+
+	var known := {};
+
+	for property in object.get_property_list():
+		known[property["name"]] = property;
+
+	var converted := {};
+
+	for name: String in values:
+		if (not known.has(name)):
+			return Tool.fail("%s has no property '%s'." % [object.get_class(), name]);
+
+		var result := from_json(values[name], known[name], object.get(name));
+
+		if (not result["ok"]):
+			return result;
+
+		converted[name] = result["data"];
+
+	return Tool.ok(converted);
+
+
 ## Reads vectors, colors and other values made of numbers. Returns null when it cannot.
 static func _parse_text(value: Variant, type: int) -> Variant:
 	var text := "";

@@ -12,6 +12,9 @@ const HttpServer := preload("server/http_server.gd");
 const McpProtocol := preload("server/mcp_protocol.gd");
 const CodeTools := preload("tools/code_tools.gd");
 const DebugTools := preload("tools/debug_tools.gd");
+const EngineTools := preload("tools/engine_tools.gd");
+const GameTools := preload("tools/game_tools.gd");
+const LinkTools := preload("tools/link_tools.gd");
 const NodeTools := preload("tools/node_tools.gd");
 const NoteTool := preload("tools/note_tool.gd");
 const RunTools := preload("tools/run_tools.gd");
@@ -31,6 +34,19 @@ var _tool_sets: Array[RefCounted] = [];
 
 func _enable_plugin() -> void:
 	add_autoload_singleton(AUTOLOAD, "runtime/pilot_runtime.gd");
+	_move_autoload_first();
+
+
+## Autoloads start in this order, and only what comes later can be logged.
+func _move_autoload_first() -> void:
+	var first := ProjectSettings.get_order("autoload/" + AUTOLOAD);
+
+	for property in ProjectSettings.get_property_list():
+		if (property["name"].begins_with("autoload/")):
+			first = mini(first, ProjectSettings.get_order(property["name"]));
+
+	ProjectSettings.set_order("autoload/" + AUTOLOAD, first - 1);
+	ProjectSettings.save();
 
 
 func _disable_plugin() -> void:
@@ -46,19 +62,23 @@ func _enter_tree() -> void:
 
 	var activity := Activity.new();
 	var registry := ToolRegistry.new();
+	_gate = PermissionGate.new();
+	var nodes := NodeTools.new(get_undo_redo());
 	_tool_sets = [
 		SceneTools.new(),
-		NodeTools.new(get_undo_redo()),
+		nodes,
+		LinkTools.new(nodes, get_undo_redo()),
 		RunTools.new(_bridge, _editor_log),
-		CodeTools.new(_editor_log),
+		GameTools.new(_bridge),
+		CodeTools.new(_bridge, _editor_log),
 		DebugTools.new(_bridge),
-		NoteTool.new(activity),
+		EngineTools.new(_bridge, _editor_log),
+		NoteTool.new(activity, _gate),
 	];
 
 	for tool_set in _tool_sets:
 		tool_set.register(registry);
 
-	_gate = PermissionGate.new();
 	_gate.always_allow = Settings.load_always_allow();
 	_gate.always_allow_changed.connect(
 		func() -> void: Settings.save_always_allow(_gate.always_allow.keys()));

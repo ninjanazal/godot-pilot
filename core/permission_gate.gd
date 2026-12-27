@@ -17,6 +17,9 @@ class Pending:
 	var context: RefCounted;
 	var deadline_msec: int;
 	var reason := "";
+	## Set when the agent wants an answer in words instead of permission.
+	var question := "";
+	var answer := "";
 
 
 var pending: Array[Pending] = [];
@@ -35,12 +38,30 @@ func ask(tool_name: String, arguments: Dictionary, client: String, context: RefC
 	entry.arguments = arguments;
 	entry.client = client;
 	entry.context = context;
+
+	return "" if (await _wait_for_user(entry)) else entry.reason;
+
+
+## Returns the answered entry, or null when the user did not answer.
+func ask_question(question: String, context: RefCounted) -> Pending:
+	var entry := Pending.new();
+	entry.question = question;
+	entry.context = context;
+
+	return entry if (await _wait_for_user(entry)) else null;
+
+
+func _wait_for_user(entry: Pending) -> bool:
 	entry.deadline_msec = Time.get_ticks_msec() + timeout_msec;
 	pending.append(entry);
 	pending_changed.emit();
-	var allowed: bool = await entry.resolved;
 
-	return "" if (allowed) else entry.reason;
+	return await entry.resolved;
+
+
+func answer(entry: Pending, text: String) -> void:
+	entry.answer = text;
+	decide(entry, true);
 
 
 func decide(entry: Pending, allowed: bool, reason := "The user denied this call.") -> void:
@@ -54,10 +75,16 @@ func decide(entry: Pending, allowed: bool, reason := "The user denied this call.
 
 
 func set_always_allow(tool_name: String, enabled: bool) -> void:
-	if (enabled):
-		always_allow[tool_name] = true;
-	else:
-		always_allow.erase(tool_name);
+	set_all_always_allow([tool_name], enabled);
+
+
+## Announces the change once, however many tools there are.
+func set_all_always_allow(tool_names: Array[String], enabled: bool) -> void:
+	for tool_name in tool_names:
+		if (enabled):
+			always_allow[tool_name] = true;
+		else:
+			always_allow.erase(tool_name);
 
 	always_allow_changed.emit();
 

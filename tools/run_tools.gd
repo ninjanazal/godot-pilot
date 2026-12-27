@@ -9,6 +9,7 @@ const LogBuffer := preload("../core/log_buffer.gd");
 const Values := preload("values.gd");
 
 const LEVELS: Array[String] = ["info", "warning", "error"];
+const SAMPLE_SECONDS := 0.25;
 const START_TIMEOUT_MSEC := 20_000;
 
 var _bridge: DebuggerBridge;
@@ -51,11 +52,11 @@ func register(registry: ToolRegistry) -> void:
 	tool.description = "Read FPS, memory, draw calls, physics and custom monitors of the running game.";
 	tool.godot_api = "Performance.get_monitor";
 	tool.read_only = true;
+	tool.allow("seconds", "number", "Measure for this long, at most 30, and return the least, average and most.");
 
-	registry.add_gap("Run", "Playing can save open scenes first, when the setting Save Before Running is on.");
-	registry.add_gap("Run", "Input, screenshots and the live node tree of the running game have no tools yet.");
-	registry.add_gap("Logs", "Output from before the game's autoloads start is only in the Output panel.");
-	registry.add_gap("Monitors", "Values are single readings. The profilers have no tools yet.");
+	registry.add_limit("Run", "Playing can save open scenes first, when the setting Save Before Running is on.");
+	registry.add_limit("Logs", "What the engine prints before any script runs is only in the Output panel.");
+	registry.add_limit("Monitors", "Godot shows the time per function only in its own Profiler panel.");
 
 
 func _play(arguments: Dictionary) -> Dictionary:
@@ -138,13 +139,11 @@ func _stop(_arguments: Dictionary) -> Dictionary:
 
 
 func _status(_arguments: Dictionary) -> Dictionary:
-	var session := _bridge.active_session();
-
 	return Tool.ok({
 		"playing": EditorInterface.is_playing_scene(),
 		"scene": EditorInterface.get_playing_scene(),
 		"answers": _bridge.game_ready,
-		"at_breakpoint": session != null and session.is_breaked(),
+		"at_breakpoint": _bridge.paused_session() != null,
 	});
 
 
@@ -165,7 +164,39 @@ func _logs(arguments: Dictionary) -> Dictionary:
 	});
 
 
-func _monitors(_arguments: Dictionary) -> Dictionary:
+func _monitors(arguments: Dictionary) -> Dictionary:
 	var values: Variant = await _bridge.ask_game("monitors");
 
-	return Tool.ok(values) if (values != null) else Tool.fail("The game is not running or did not answer.");
+	if (values == null):
+		return Tool.fail("The game is not running or did not answer.");
+
+	if (not arguments.has("seconds")):
+		return Tool.ok(values);
+
+	var readings: Array[Dictionary] = [values];
+	var deadline := Time.get_ticks_msec() + int(clampf(arguments["seconds"], 0.0, 30.0) * 1000);
+
+	while (Time.get_ticks_msec() < deadline):
+		await EditorInterface.get_base_control().get_tree().create_timer(SAMPLE_SECONDS).timeout;
+		values = await _bridge.ask_game("monitors");
+
+		if (values == null):
+			break;
+
+		readings.append(values);
+
+	return Tool.ok({"readings": readings.size(), "values": _summarize(readings)});
+
+
+func _summarize(readings: Array[Dictionary]) -> Dictionary:
+	var result := {};
+
+	for name: String in readings[0]:
+		var numbers := readings.map(func(reading: Dictionary) -> Variant: return reading.get(name));
+
+		# Custom monitors may return anything, or come and go.
+		if (numbers.all(func(number: Variant) -> bool: return number is float or number is int)):
+			var sum: float = numbers.reduce(func(total: float, number: float) -> float: return total + number, 0.0);
+			result[name] = {"min": numbers.min(), "average": sum / numbers.size(), "max": numbers.max()};
+
+	return result;

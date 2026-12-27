@@ -4,11 +4,15 @@ extends SceneTree;
 
 const Activity := preload("../core/activity.gd");
 const PermissionGate := preload("../core/permission_gate.gd");
+const CodeRunner := preload("../core/code_runner.gd");
+const EngineAccess := preload("../core/engine_access.gd");
+const LogBuffer := preload("../core/log_buffer.gd");
 const Tool := preload("../core/tool.gd");
 const ToolRegistry := preload("../core/tool_registry.gd");
 const ToolRunner := preload("../core/tool_runner.gd");
 const HttpParser := preload("../server/http_parser.gd");
 const McpProtocol := preload("../server/mcp_protocol.gd");
+const ScenePaths := preload("../tools/scene_paths.gd");
 const Values := preload("../tools/values.gd");
 
 const TOKEN := "secret";
@@ -39,11 +43,14 @@ func _initialize() -> void:
 func _run() -> void:
 	_test_parser();
 	_test_values();
+	_test_every_type();
+	_test_relative_paths();
 	_create_server();
 	await _test_access();
 	await _test_modern();
 	await _test_legacy();
 	await _test_gate();
+	await _test_code_runner();
 	print("PILOT_TESTS_%s %d checks, %d failed" % ["OK" if (_failures == 0) else "FAILED", _checks, _failures]);
 	quit(0 if (_failures == 0) else 1);
 
@@ -115,6 +122,53 @@ func _test_values() -> void:
 		_check(Values.path_problem(path, ["gd"]) != "", "refuse path %s" % path);
 
 	_check(Values.path_problem("res://a/b.gd", ["gd"]) == "", "accept a project path");
+
+
+func _test_relative_paths() -> void:
+	for case: Array in [["", "A/B", "A/B"], ["A/B", "A/C", "../C"], ["A/B", "", "../.."], ["A", "A", "."], ["A", "B/C", "../B/C"]]:
+		var got := ScenePaths.relative(case[0].split("/", false), case[1].split("/", false));
+		_check(got == case[2], "path from '%s' to '%s'" % [case[0], case[1]]);
+
+
+## The coverage number counts on every type being possible as an argument.
+func _test_every_type() -> void:
+	var access := EngineAccess.new(LogBuffer.new(), get_root);
+	var examples := {
+		TYPE_NIL: {"type": "Vector2", "value": [1, 2]},
+		TYPE_BOOL: true,
+		TYPE_INT: 1,
+		TYPE_FLOAT: 1.5,
+		TYPE_STRING: "a",
+		TYPE_STRING_NAME: "a",
+		TYPE_NODE_PATH: "a/b",
+		TYPE_OBJECT: "Input",
+		TYPE_RID: access.encode(RenderingServer.canvas_create())["handle"],
+		TYPE_CALLABLE: {"target": "Input", "method": "is_anything_pressed"},
+		TYPE_SIGNAL: {"target": "Input", "signal": "joy_connection_changed"},
+		TYPE_DICTIONARY: {"a": 1},
+		TYPE_ARRAY: [1, "a"],
+		TYPE_PACKED_BYTE_ARRAY: "AQI=",
+		TYPE_PACKED_STRING_ARRAY: ["a"],
+		TYPE_PACKED_VECTOR2_ARRAY: [[1, 2], [3, 4]],
+		TYPE_PACKED_VECTOR3_ARRAY: [[1, 2, 3]],
+		TYPE_PACKED_VECTOR4_ARRAY: [[1, 2, 3, 4]],
+		TYPE_PACKED_COLOR_ARRAY: ["#ff0000"],
+	};
+	var sizes := {
+		TYPE_VECTOR2: 2, TYPE_VECTOR2I: 2, TYPE_RECT2: 4, TYPE_RECT2I: 4, TYPE_VECTOR3: 3, TYPE_VECTOR3I: 3,
+		TYPE_TRANSFORM2D: 6, TYPE_VECTOR4: 4, TYPE_VECTOR4I: 4, TYPE_PLANE: 4, TYPE_QUATERNION: 4, TYPE_AABB: 6,
+		TYPE_BASIS: 9, TYPE_TRANSFORM3D: 12, TYPE_PROJECTION: 16, TYPE_COLOR: 4,
+	};
+
+	for type: int in sizes:
+		examples[type] = range(1, sizes[type] + 1);
+
+	for type in TYPE_MAX:
+		var result := access.decode(examples.get(type, [1, 2]), {"name": "p", "type": type}, null);
+		var wanted := TYPE_VECTOR2 if (type == TYPE_NIL) else type;
+		_check(result["ok"] and typeof(result["data"]) == wanted, "pass a %s" % type_string(type));
+
+	RenderingServer.free_rid(access.decode(examples[TYPE_RID], {"name": "p", "type": TYPE_RID}, null)["data"]);
 
 
 func _create_server() -> void:
@@ -243,12 +297,28 @@ func _test_gate() -> void:
 	var caller := Caller.new();
 	create_timer(0.05).timeout.connect(func() -> void: caller.cancelled = true);
 	_check((await _call("write", {}, caller))["json"]["result"]["isError"] and _writes == 1, "hang-up denies");
+	caller.cancelled = false;
+	create_timer(0.05).timeout.connect(func() -> void: caller.cancelled = true);
+	_check(await _gate.ask_question("Which color?", caller) == null, "a question ends when its agent hangs up");
 	process_frame.disconnect(_gate.tick);
+
+	_gate.pending_changed.connect(
+		func() -> void: _gate.answer.call_deferred(_gate.pending[0], "blue"), CONNECT_ONE_SHOT);
+	_check((await _gate.ask_question("Which color?", null)).answer == "blue", "the user answers a question");
+	_decide_next(false);
+	_check(await _gate.ask_question("Which color?", null) == null, "the user skips a question");
 
 	_gate.set_always_allow("write", true);
 	_check(not (await _call("write"))["json"]["result"]["isError"] and _writes == 2, "always allow");
 	_gate.set_always_allow("write", false);
 	_check(_gate.pending.is_empty(), "nothing left waiting");
+
+
+func _test_code_runner() -> void:
+	var log := LogBuffer.new();
+	var good := await CodeRunner.run("await Engine.get_main_loop().process_frame\nreturn 7", log);
+	_check(good["ok"] and good["data"]["returned"] == 7, "code may wait");
+	_check(not (await CodeRunner.run("await Engine.get_main_loop().on_request_permissions_result", log, 50))["ok"], "code that waits forever is given up");
 
 
 func _decide_next(allowed: bool) -> void:

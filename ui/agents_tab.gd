@@ -6,6 +6,8 @@ signal restart_requested;
 signal new_token_requested;
 
 const Activity := preload("../core/activity.gd");
+const Adaptive := preload("adaptive.gd");
+const Look := preload("look.gd");
 
 const RECENT_MSEC := 5 * 60 * 1000;
 const HIDDEN_TOKEN := "<token>";
@@ -52,9 +54,11 @@ const GUIDES := [
 var _activity: Activity;
 var _url := "";
 var _token := "";
-var _box := VBoxContainer.new();
-var _status := _create_label();
-var _clients := _create_label();
+var _box := BoxContainer.new();
+var _status_icon := Look.icon_view(&"StatusWarning");
+var _status := Look.label("Not running", Look.TITLE);
+var _address := Look.label("", Look.MUTED);
+var _clients := VBoxContainer.new();
 var _guides := VBoxContainer.new();
 
 
@@ -62,26 +66,47 @@ func _init() -> void:
 	horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED;
 	_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL;
 	add_child(_box);
-	_add_heading(_box, "Server");
-	_box.add_child(_status);
-	var buttons := HFlowContainer.new();
-	_box.add_child(buttons);
-	_add_button(buttons, "Restart", restart_requested.emit);
-	_add_button(buttons, "New token", new_token_requested.emit);
-	_add_heading(_box, "Agents seen in the last 5 minutes");
-	_box.add_child(_clients);
-	_add_heading(_box, "Connect an agent");
-	var warning := _create_label();
-	warning.text = "Copied text contains your token. Keep it out of files you commit.";
-	_box.add_child(warning);
-	_box.add_child(_guides);
-	_status.text = "Not running.";
+	_add_server_card(_add_column());
+	var connecting := _add_column();
+	connecting.add_child(Look.label("Connect an agent", Look.TITLE));
+	connecting.add_child(Look.label(
+		"Copied text contains your token. Keep it out of files you commit.", Look.MUTED));
+	connecting.add_child(_guides);
 
 	var timer := Timer.new();
 	timer.wait_time = 5.0;
 	timer.autostart = true;
 	timer.timeout.connect(_refresh_clients);
 	add_child(timer);
+	resized.connect(_adapt);
+	_adapt();
+
+
+func _add_server_card(state: Control) -> void:
+	var server := Look.add_card(state);
+	var heading := Look.add_row(server);
+	heading.add_child(_status_icon);
+	heading.add_child(_status);
+	server.add_child(_address);
+	var buttons := HFlowContainer.new();
+	server.add_child(buttons);
+	buttons.add_child(Look.button("Restart", restart_requested.emit));
+	buttons.add_child(Look.button("New token", new_token_requested.emit));
+	var agents := Look.add_card(state);
+	agents.add_child(Look.label("Agents seen in the last 5 minutes", Look.TITLE));
+	agents.add_child(_clients);
+
+
+func _add_column() -> VBoxContainer:
+	var column := VBoxContainer.new();
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL;
+	_box.add_child(column);
+
+	return column;
+
+
+func _adapt() -> void:
+	_box.vertical = not Adaptive.is_wide(size);
 
 
 func setup(activity: Activity) -> void:
@@ -95,9 +120,13 @@ func show_server(port: int, token: String, error: Error) -> void:
 	_token = token;
 
 	if (error == OK):
-		_status.text = "Running at %s" % _url;
+		Look.set_icon(_status_icon, &"StatusSuccess");
+		_status.text = "Server running";
+		_address.text = _url;
 	else:
-		_status.text = (
+		Look.set_icon(_status_icon, &"StatusError");
+		_status.text = "Server not running";
+		_address.text = (
 			"Could not use port %d (%s). Another editor may have it. Change godot_pilot/port in the Editor Settings, "
 			% [port, error_string(error)] + "then press Restart.");
 
@@ -120,19 +149,16 @@ func _add_guide(guide: Dictionary) -> void:
 
 
 func _add_step(parent: Control, title: String, note: String, command: String) -> void:
-	var label := _create_label();
-	label.text = "%s. %s" % [title, note];
-	parent.add_child(label);
+	parent.add_child(Look.label(title, Look.TITLE));
+	parent.add_child(Look.label(note, Look.MUTED));
 
 	if (command == ""):
 		return;
 
-	var text := _create_label();
-	text.text = _fill(command, HIDDEN_TOKEN);
-	var code_font := EditorInterface.get_editor_theme().get_font(&"source", &"EditorFonts");
-	text.add_theme_font_override(&"font", code_font);
-	parent.add_child(text);
-	_add_button(parent, "Copy", func() -> void: DisplayServer.clipboard_set(_fill(command, _token)));
+	var row := Look.add_row(Look.add_card(parent, Look.CODE_CARD));
+	row.add_child(Look.label(_fill(command, HIDDEN_TOKEN), Look.CODE));
+	var copy := func() -> void: DisplayServer.clipboard_set(_fill(command, _token));
+	row.add_child(Look.icon_button(&"ActionCopy", "Copy, with your token filled in", copy));
 
 
 func _fill(command: String, token: String) -> String:
@@ -140,35 +166,21 @@ func _fill(command: String, token: String) -> String:
 
 
 func _refresh_clients() -> void:
-	var lines := PackedStringArray();
+	for child in _clients.get_children():
+		_clients.remove_child(child);
+		child.queue_free();
 
 	for client in _activity.clients:
 		var info: Dictionary = _activity.clients[client];
 		var age: int = Time.get_ticks_msec() - info["last_msec"];
 
 		if (age < RECENT_MSEC):
-			lines.append("%s: %d calls, last seen %d s ago" % [client, info["calls"], age / 1000]);
+			_add_client(client, info["calls"], age / 1000);
 
-	_clients.text = "\n".join(lines) if (not lines.is_empty()) else "None.";
-
-
-func _add_heading(parent: Control, text: String) -> void:
-	var label := Label.new();
-	label.text = text;
-	label.theme_type_variation = &"HeaderSmall";
-	parent.add_child(label);
+	if (_clients.get_child_count() == 0):
+		_clients.add_child(Look.label("None yet. Connect one with the steps in this tab.", Look.MUTED));
 
 
-func _add_button(parent: Control, text: String, action: Callable) -> void:
-	var button := Button.new();
-	button.text = text;
-	button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN;
-	button.pressed.connect(action);
-	parent.add_child(button);
-
-
-static func _create_label() -> Label:
-	var label := Label.new();
-	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART;
-
-	return label;
+func _add_client(client: String, calls: int, seconds: int) -> void:
+	_clients.add_child(Look.label(client));
+	_clients.add_child(Look.label("%d calls, last seen %d s ago" % [calls, seconds], Look.MUTED));
