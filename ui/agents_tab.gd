@@ -9,7 +9,6 @@ const Activity := preload("../core/activity.gd");
 const Adaptive := preload("adaptive.gd");
 const Look := preload("look.gd");
 
-const RECENT_MSEC := 5 * 60 * 1000;
 const HIDDEN_TOKEN := "<token>";
 const CLAUDE_INSTALL := (
 	"claude mcp add --transport http godot-pilot {url} "
@@ -170,12 +169,10 @@ func _refresh_clients() -> void:
 		_clients.remove_child(child);
 		child.queue_free();
 
-	for client in _activity.clients:
+	for client in _activity.recent_clients():
 		var info: Dictionary = _activity.clients[client];
 		var age: int = Time.get_ticks_msec() - info["last_msec"];
-
-		if (age < RECENT_MSEC):
-			_add_client(client, info["calls"], age / 1000);
+		_add_client(client, info["calls"], age / 1000);
 
 	if (_clients.get_child_count() == 0):
 		_clients.add_child(Look.label("None yet. Connect one with the steps in this tab.", Look.MUTED));

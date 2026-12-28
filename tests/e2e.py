@@ -78,7 +78,7 @@ func slow() -> int:
 \treturn 7;
 """
 BREAK_LINE = 14
-# Plays the user: presses the dock's own buttons, takes screenshots, and turns the plugin off.
+# Plays the user: presses the plugin's own buttons, takes screenshots, and turns the plugin off.
 DRIVER = """@tool
 extends EditorPlugin;
 
@@ -159,22 +159,56 @@ func _process(_delta: float) -> void:
 \t\t"disable":
 \t\t\tEditorInterface.set_plugin_enabled("res://addons/godot_pilot/plugin.cfg", false);
 \t\t\tawait get_tree().create_timer(0.5).timeout;
-\t\t\t_answer(_find_dock() == null);
+\t\t\t_answer(_find_dock() == null and _find_button() == null);
 
-\t\t"slot":
-\t\t\tremove_dock(dock);
-\t\t\tdock.default_slot = words[1].to_int();
-\t\t\tadd_dock(dock);
-\t\t\tdock.make_visible();
+\t\t"button":
+\t\t\tvar button := _find_button();
+\t\t\t_answer({"state": button.state, "text": button.text, "tooltip": button.tooltip_text, "open": dock.visible,
+\t\t\t\t"last": button.get_index() == button.get_parent().get_child_count() - 1});
+
+\t\t"forget":
+\t\t\tfor client in dock.agents._activity.clients:
+\t\t\t\tdock.agents._activity.clients[client]["last_msec"] -= 6 * 60 * 1000;
+
+\t\t\tdock.agents._activity.clients_changed.emit();
+\t\t\t_answer(true);
+
+\t\t"open":
+\t\t\t_find_button().pressed.emit();
 \t\t\tawait get_tree().create_timer(0.4).timeout;
-\t\t\t_answer({"size": [dock.size.x, dock.size.y], "wide": not dock.live.vertical, "layouts": dock.available_layouts});
+\t\t\t_answer({"open": dock.visible, "tab": dock.tabs.current_tab});
+
+\t\t"window":
+\t\t\tvar editor := _find_button().get_window();
+\t\t\tvar middle := Rect2(dock.position, dock.size).get_center();
+\t\t\tvar report := {"size": [dock.size.x, dock.size.y], "resizable": not dock.unresizable,
+\t\t\t\t"off_center": middle.distance_to(Rect2(editor.position, editor.size).get_center()),
+\t\t\t\t"columns": 1 if (dock.live.vertical and dock.coverage.vertical and dock.agents._box.vertical) else 2};
+\t\t\teditor.grab_focus();
+\t\t\tawait get_tree().create_timer(2.0).timeout;
+\t\t\treport["stays"] = dock.visible;
+\t\t\treport["editor_focused"] = editor.has_focus();
+\t\t\tdock.size = Vector2i(600, 500);
+\t\t\tawait get_tree().create_timer(0.3).timeout;
+\t\t\tdock.hide();
+\t\t\t_find_button().pressed.emit();
+\t\t\tawait get_tree().create_timer(0.3).timeout;
+\t\t\treport["kept"] = [dock.size.x, dock.size.y];
+\t\t\tdock.size = Vector2i(report["size"][0], report["size"][1]);
+\t\t\t_answer(report);
+
+\t\t"close":
+\t\t\tvar escape := InputEventAction.new();
+\t\t\tescape.action = "ui_cancel";
+\t\t\tescape.pressed = true;
+\t\t\tdock.window_input.emit(escape);
+\t\t\t_answer(true);
 
 \t\t"enable":
 \t\t\tEditorInterface.set_plugin_enabled("res://addons/godot_pilot/plugin.cfg", true);
 \t\t\t_answer(true);
 
 \t\t"shot":
-\t\t\tdock.make_visible();
 \t\t\tdock.tabs.current_tab = words[1].to_int();
 \t\t\tawait get_tree().create_timer(0.4).timeout;
 \t\t\tdock.get_viewport().get_texture().get_image().save_png(words[2]);
@@ -213,11 +247,15 @@ func _process(_delta: float) -> void:
 \t\t\tget_tree().quit();
 
 
-func _find_dock() -> Control:
+func _find_dock() -> Window:
 \treturn EditorInterface.get_base_control().find_child("GodotPilot", true, false);
 
 
-func _list_coverage(dock: Control) -> Array:
+func _find_button() -> Button:
+\treturn EditorInterface.get_base_control().find_child("GodotPilotButton", true, false);
+
+
+func _list_coverage(dock: Window) -> Array:
 \tvar names := [];
 
 \tfor area in dock.coverage.tree.get_root().get_children():
@@ -619,14 +657,29 @@ def test_measure(editor):
     check_equal(bare, [], "every tool and argument is described")
 
 
-def test_places(editor):
-    for place, slot, wide in (("the right side", 4, False), ("the bottom panel", 8, True), ("the left side", 2, False)):
-        got = editor.command(f"slot {slot}", answer=True)
-        check(got["wide"] == wide, f"the dock fits {place}" + ("" if got["wide"] == wide else f": {got}"))
+def test_button(editor):
+    editor.must("scene_tree")
+    got = editor.command("button", answer=True)
+    check(got["last"], "the button is at the end of the title bar, after the play buttons")
+    check(got["state"] == "connected" and "e2e" in got["tooltip"], "green after a call, and it names the agent")
+    editor.command("forget", answer=True)
+    check_equal(editor.command("button", answer=True)["state"], "idle", "grey when no agent was seen lately")
+    saving = threading.Thread(target=lambda: editor.call("scene_save"))
+    saving.start()
+    got = wait_for(lambda: (now := editor.command("button", answer=True))["state"] == "waiting" and now, 5, "the waiting state")
+    check(got["text"] == "1" and not got["open"], "a waiting call shows on the button and opens nothing by itself")
+    got = editor.command("open", answer=True)
+    check(got["open"] and got["tab"] == 0, "the button opens the window on Live")
+    editor.command("press Deny")
+    saving.join()
+    got = editor.command("button", answer=True)
+    check(got["state"] == "connected" and got["text"] == "", "back to green after the answer")
+    editor.command("close", answer=True)
+    check(not editor.command("button", answer=True)["open"], "Escape closes the window")
 
 
 def test_disable(editor):
-    check(editor.command("disable", answer=True), "disabling removes the dock")
+    check(editor.command("disable", answer=True), "disabling removes the button and the window")
     check(not editor.is_open(), "disabling closes the port")
     # The editor saves the project settings about a second later.
     wait_for(lambda: "GodotPilotRuntime" not in editor.read("project.godot"), 5, "the autoload to go")
@@ -652,7 +705,7 @@ def test_typing(editor):
 
 
 def test_look(editor):
-    check_equal(editor.command("look", answer=True), "ff0000", "the dock follows a new editor theme")
+    check_equal(editor.command("look", answer=True), "ff0000", "the window follows a new editor theme")
     check_equal(editor.command("filter signal_disconnect", answer=True), ["signal_disconnect"], "filter the tools")
 
 
@@ -681,10 +734,15 @@ def take_screenshots(editor, folder):
         "code_write", path="res://hello.gd", content="extends Label;\n\n\nfunc _ready() -> void:\n\ttext = \"Hello\";\n"))
     waiting.start()
     time.sleep(0.5)
-    for place, slot in (("side", 2), ("bottom", 8), ("main", 11)):
-        print("       ", place, editor.command(f"slot {slot}", answer=True))
-        for index, name in enumerate(("live", "coverage", "agents")):
-            editor.command(f"shot {index} {folder / place}-{name}.png", answer=True)
+    editor.command("open", answer=True)
+    got = editor.command("window", answer=True)
+    print("       ", got)
+    check(got["resizable"] and got["columns"] == 1 and got["size"][1] > got["size"][0], "the window is tall, resizable, and has one column")
+    check(got["off_center"] < 40, "it opens in the middle of the editor")
+    check(got["stays"], "it stays open when the editor takes the focus")
+    check_equal(got["kept"], [600, 500], "it keeps its size when closed and opened")
+    for index, name in enumerate(("live", "coverage", "agents")):
+        editor.command(f"shot {index} {folder / name}.png", answer=True)
     editor.command("press Deny")
     waiting.join()
     editor.command("press Skip")
@@ -726,7 +784,7 @@ def main():
         run(godot, [lambda editor: take_screenshots(editor, folder)], True)
     else:
         # Two editors side by side. More would mostly wait for each other while starting.
-        groups = ([test_scene, test_code, test_engine, test_links], [test_game, test_coverage, test_measure, test_places, test_typing, test_look, test_disable])
+        groups = ([test_scene, test_code, test_engine, test_links], [test_game, test_coverage, test_measure, test_button, test_typing, test_look, test_disable])
         threads = [threading.Thread(target=run, args=(godot, tests, False)) for tests in groups]
         for thread in threads:
             thread.start()

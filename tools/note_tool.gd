@@ -20,12 +20,12 @@ func register(registry: ToolRegistry) -> void:
 	var tool: Tool;
 
 	tool = registry.add("Live view", "note", _note);
-	tool.description = "Show the user a text in the dock: what you are about to do and why. Use ask_user for questions.";
+	tool.description = "Show the user a text in the Godot Pilot window: what you are about to do and why. Use ask_user for questions.";
 	tool.godot_api = "None";
 	tool.require("text", "string", "What the user should see.");
 
 	tool = registry.add("Live view", "ask_user", _ask);
-	tool.description = "Ask the user a question in the dock and wait up to 50 seconds for the answer.";
+	tool.description = "Ask the user a question in the Godot Pilot window and wait up to 50 seconds for the answer.";
 	tool.godot_api = "None";
 	tool.read_only = true;
 	tool.require("question", "string", "Short, and clear without other context.");
@@ -44,6 +44,6 @@ func _ask(arguments: Dictionary, context: RefCounted) -> Dictionary:
 	var entry := await _gate.ask_question(arguments["question"], context);
 
 	if (entry == null):
-		return Tool.fail("The user did not answer in the dock. Ask in your own chat if it matters.");
+		return Tool.fail("The user did not answer in the Godot Pilot window. Ask in your own chat if it matters.");
 
 	return Tool.ok({"answer": entry.answer});

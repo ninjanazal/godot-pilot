@@ -7,6 +7,8 @@ signal entry_changed(entry: Entry);
 signal clients_changed;
 
 const MAX_ENTRIES := 300;
+## MCP has no sessions, so an agent counts as connected for this long after its last request.
+const RECENT_MSEC := 5 * 60 * 1000;
 
 
 class Entry:
@@ -65,6 +67,12 @@ func seen(client: String, is_call: bool) -> void:
 		info["calls"] += 1;
 
 	clients_changed.emit();
+
+
+func recent_clients() -> Array[String]:
+	return clients.keys().filter(
+		func(client: String) -> bool:
+			return Time.get_ticks_msec() - clients[client]["last_msec"] < RECENT_MSEC);
 
 
 func clear() -> void:

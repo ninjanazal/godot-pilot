@@ -1,6 +1,7 @@
 @tool
-extends EditorDock;
-## The dock. It starts beside the Scene tab and can be moved anywhere.
+extends Window;
+## The interface. It opens from the button in the editor's title bar and stays open until the user closes it.
+## Not a popup, because those close as soon as another window, such as the running game, takes the focus.
 
 const Activity := preload("../core/activity.gd");
 const PermissionGate := preload("../core/permission_gate.gd");
@@ -10,7 +11,11 @@ const CoverageTab := preload("coverage_tab.gd");
 const AgentsTab := preload("agents_tab.gd");
 const Look := preload("look.gd");
 
-const MINIMUM_HEIGHT := 240.0;
+## Taller than wide, so that the tabs show one column.
+const DEFAULT_SIZE := Vector2(480, 800);
+const SMALLEST_SIZE := Vector2(320, 360);
+## The part of the editor it may cover when it first opens.
+const MAX_SHARE := 0.9;
 const TAB_ICONS: Array[StringName] = [&"Notification", &"Object", &"Signals"];
 
 var tabs := TabContainer.new();
@@ -19,21 +24,26 @@ var coverage := CoverageTab.new();
 var agents := AgentsTab.new();
 
 var _editor_theme: Theme;
+var _was_opened := false;
 
 
 func _init() -> void:
 	name = "GodotPilot";
-	title = "Pilot";
-	layout_key = "godot_pilot";
-	default_slot = DOCK_SLOT_LEFT_UR;
-	available_layouts = DOCK_LAYOUT_ALL | DOCK_LAYOUT_MAIN_SCREEN;
+	title = "Godot Pilot";
+	visible = false;
+	# Keeps it above the editor.
+	transient = true;
+	close_requested.connect(hide);
+	window_input.connect(_on_window_input);
 	live.name = "Live";
 	coverage.name = "Coverage";
 	agents.name = "Agents";
-	# The bottom panel opens only as high as its content asks for.
-	tabs.custom_minimum_size.y = MINIMUM_HEIGHT * EditorInterface.get_editor_scale();
 	tabs.theme_type_variation = Look.TABS;
-	add_child(tabs);
+	var background := PanelContainer.new();
+	background.theme_type_variation = Look.BACKGROUND;
+	background.set_anchors_preset(Control.PRESET_FULL_RECT);
+	background.add_child(tabs);
+	add_child(background);
 
 	for tab: Control in [live, coverage, agents]:
 		tabs.add_child(tab);
@@ -67,10 +77,26 @@ func setup(activity: Activity, gate: PermissionGate, registry: ToolRegistry) -> 
 	gate.pending_changed.connect(_on_pending_changed.bind(gate));
 
 
-## A waiting agent must be noticed even when another dock tab is in front.
-func _on_pending_changed(gate: PermissionGate) -> void:
-	title = "Pilot (%d)" % gate.pending.size() if (not gate.pending.is_empty()) else "Pilot";
+## In the middle of the editor the first time. After that it keeps the place and size the user gave it.
+func open() -> void:
+	if (visible):
+		grab_focus();
+	elif (_was_opened):
+		show();
+	else:
+		_was_opened = true;
+		var editor_scale := EditorInterface.get_editor_scale();
+		var space := Vector2(EditorInterface.get_base_control().get_window().size) * MAX_SHARE;
+		min_size = SMALLEST_SIZE * editor_scale;
+		popup_centered((DEFAULT_SIZE * editor_scale).min(space));
 
+
+func _on_window_input(event: InputEvent) -> void:
+	if (event.is_action_pressed(&"ui_cancel")):
+		hide();
+
+
+## Whoever opens it now wants to see what is waiting.
+func _on_pending_changed(gate: PermissionGate) -> void:
 	if (not gate.pending.is_empty()):
 		tabs.current_tab = 0;
-		make_visible();

@@ -95,7 +95,7 @@ func tick() -> void:
 		if (entry.context != null and entry.context.get("cancelled")):
 			decide(entry, false, "The caller disconnected.");
 		elif (Time.get_ticks_msec() >= entry.deadline_msec):
-			decide(entry, false, "Nobody answered in the dock in time, so the call was denied.");
+			decide(entry, false, "Nobody answered in the Godot Pilot window in time, so the call was denied.");
 
 
 func deny_all(reason: String) -> void:

@@ -17,8 +17,8 @@ const MAX_SESSIONS := 100;
 const TTL_MSEC := 300_000;
 const INSTRUCTIONS := (
 	"Controls the Godot editor that has this project open. Scene edits go through the editor's undo history. "
-	+"Writing files, saving scenes and running code wait for the user to allow them in the Godot Pilot dock. "
-	+"The dock does not show your messages: call note to show your reasoning, and ask_user to ask something."
+	+"Writing files, saving scenes and running code wait for the user to allow them in the Godot Pilot window. "
+	+"That window does not show your messages: call note to show your reasoning, and ask_user to ask something."
 );
 
 var token := "";

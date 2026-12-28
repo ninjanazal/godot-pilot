@@ -1,7 +1,8 @@
 @tool
 extends RefCounted;
-## The look of the dock. Every color, font and icon comes from the active editor theme.
+## The look of the window. Every color, font and icon comes from the active editor theme.
 
+const BACKGROUND := &"PilotBackground";
 const CARD := &"PilotCard";
 const WARNING_CARD := &"PilotWarningCard";
 const QUESTION_CARD := &"PilotQuestionCard";
@@ -16,7 +17,7 @@ const TIME_BAR := &"PilotTimeBar";
 
 const RADIUS := 6;
 const MUTED_ALPHA := 0.65;
-## How far a card stands out from the dock behind it.
+## How far a card stands out from the window behind it.
 const CARD_CONTRAST := 0.05;
 const BAR_HEIGHT := 4;
 
@@ -119,9 +120,10 @@ static func add_row(parent: Control) -> HBoxContainer:
 	return row;
 
 
-## Holds only what the dock adds. Anything not set here falls through to the editor theme.
+## Holds only what the window adds. Anything not set here falls through to the editor theme.
 static func build_theme() -> Theme:
 	var theme := Theme.new();
+	_add_background(theme);
 	_add_cards(theme);
 	_add_texts(theme);
 	_add_primary_button(theme);
@@ -145,6 +147,13 @@ static func _box(background: Color, margin: Vector2, border := Color.TRANSPARENT
 		box.set_border_width_all(maxi(1, scaled(1)));
 
 	return box;
+
+
+static func _add_background(theme: Theme) -> void:
+	var box := _box(color(&"base_color"), Vector2(8, 8));
+	box.set_corner_radius_all(0);
+	theme.set_type_variation(BACKGROUND, &"PanelContainer");
+	theme.set_stylebox(&"panel", BACKGROUND, box);
 
 
 static func _add_cards(theme: Theme) -> void:

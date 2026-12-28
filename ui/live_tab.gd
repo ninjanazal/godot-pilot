@@ -95,7 +95,7 @@ func _set_up_details() -> void:
 	_details.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY;
 	_details.size_flags_horizontal = Control.SIZE_EXPAND_FILL;
 	_details.size_flags_vertical = Control.SIZE_EXPAND_FILL;
-	# Empty until a call is selected, and a side dock has no height to spare.
+	# Empty until a call is selected, and a narrow window has no height to spare.
 	_details.visible = false;
 	Look.follow_theme(_details, _use_code_font.bind(_details));
 	_split.add_child(_details);
@@ -262,7 +262,7 @@ func _add_approval(pending: PermissionGate.Pending) -> void:
 	buttons.add_child(Look.button("Deny", _gate.decide.bind(pending, false)));
 	buttons.add_child(Look.button("Always allow", _always_allow.bind(pending), &"FlatButton"));
 
-	# Below the buttons, so that a low bottom panel never hides Allow and Deny.
+	# Below the buttons, so that a low window never hides Allow and Deny.
 	if (not pending.arguments.is_empty()):
 		box.add_child(_create_arguments(describe(pending.arguments)));
 

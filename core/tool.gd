@@ -4,7 +4,7 @@ extends RefCounted;
 
 enum Risk {
 	FREE, ## Runs at once: reads, undoable scene edits, play and stop.
-	ASK, ## Waits for Allow or Deny in the dock.
+	ASK, ## Waits for Allow or Deny in the window.
 };
 
 const TYPE_CHECKS := {

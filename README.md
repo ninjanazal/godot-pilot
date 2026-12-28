@@ -3,7 +3,7 @@
 An editor plugin for Godot that lets AI agents work in your open project through [MCP](https://modelcontextprotocol.io).
 Agents can read and change scenes, signals and resources, edit and check scripts, play the game, see it, send it input,
 read its logs and monitors, and use breakpoints.
-You watch it all in a dock and decide on the risky calls.
+You watch it all in the editor and decide on the risky calls.
 
 It is written in GDScript with no other dependencies, so the same files are meant for standard and .NET builds.
 Tested with Godot 4.8 (.NET).
@@ -13,14 +13,25 @@ Tested with Godot 4.8 (.NET).
 1. Put this repository in your project as `addons/godot_pilot`, with the underscore.
 2. Turn on **Godot Pilot** in *Project > Project Settings > Plugins*. This also adds a first autoload that answers from
    inside the running game. It removes itself when no debugger is attached, such as in an exported game.
-3. Open the **Pilot** dock beside the Scene tab. *Agents* has the text to copy for your agent.
+3. Press the robot at the top right of the editor. *Agents* has the text to copy for your agent.
 
 To remove it, turn the plugin off, delete the folder, and remove the server from your agent as shown in *Agents*.
 
-## The dock
+## The icon and its window
 
-It starts beside the Scene tab. Move it to any side, the bottom panel, the main screen or its own window from the dock's
-menu; the tabs rearrange to fit. Its colors, fonts and icons come from your editor theme, and change with it.
+The icon is a robot at the top right of the editor, after the play buttons. The circle on it shows the state, and so does its tooltip:
+
+| Circle | Meaning |
+|---|---|
+| Green | An agent made a request in the last 5 minutes |
+| Grey | No agent seen in the last 5 minutes |
+| Yellow, with a number | That many calls or questions wait for you |
+| Red | The server is not running |
+
+Press it to open the window. It opens in the middle of the editor and stays above it until you close it, also with
+Escape. Move and resize it as you like: when it is wider than tall, the tabs use two columns. It keeps its place and size
+until the editor restarts. A waiting call never opens it by itself, so it cannot catch what you are typing.
+Colors, fonts and icons come from your editor theme, and change with it.
 
 - **Live** shows every call with its arguments, result and duration, and the calls and questions waiting for you.
 - **Coverage** starts with how much of the engine agents can reach, counted from `ClassDB` in your Godot, and lists what

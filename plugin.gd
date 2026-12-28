@@ -19,17 +19,19 @@ const NodeTools := preload("tools/node_tools.gd");
 const NoteTool := preload("tools/note_tool.gd");
 const RunTools := preload("tools/run_tools.gd");
 const SceneTools := preload("tools/scene_tools.gd");
-const PilotDock := preload("ui/pilot_dock.gd");
+const PilotButton := preload("ui/pilot_button.gd");
+const PilotWindow := preload("ui/pilot_window.gd");
 
 const AUTOLOAD := "GodotPilotRuntime";
 
 var _bridge: DebuggerBridge;
-var _dock: PilotDock;
+var _button: PilotButton;
 var _editor_log: LogBuffer;
 var _gate: PermissionGate;
 var _protocol: McpProtocol;
 var _server: HttpServer;
 var _tool_sets: Array[RefCounted] = [];
+var _window: PilotWindow;
 
 
 func _enable_plugin() -> void:
@@ -89,23 +91,31 @@ func _enter_tree() -> void:
 	_server.protocol = _protocol;
 	add_child(_server);
 
-	_dock = PilotDock.new();
-	_dock.setup(activity, _gate, registry);
-	_dock.agents.restart_requested.connect(_start_server);
-	_dock.agents.new_token_requested.connect(_replace_token);
-	add_dock(_dock);
+	_window = PilotWindow.new();
+	_window.setup(activity, _gate, registry);
+	_window.agents.restart_requested.connect(_start_server);
+	_window.agents.new_token_requested.connect(_replace_token);
+	_add_button(activity);
 
 	if (Settings.should_serve()):
 		Settings.prepare();
 		_start_server();
 
 
+func _add_button(activity: Activity) -> void:
+	_button = PilotButton.new();
+	_button.setup(activity, _gate);
+	_button.pressed.connect(_window.open);
+	_button.add_child(_window);
+	add_control_to_container(CONTAINER_TOOLBAR, _button);
+
+
 func _exit_tree() -> void:
 	_gate.deny_all("Godot Pilot was turned off.");
 	_server.stop();
 	_server.queue_free();
-	remove_dock(_dock);
-	_dock.queue_free();
+	remove_control_from_container(CONTAINER_TOOLBAR, _button);
+	_button.queue_free();
 	remove_debugger_plugin(_bridge);
 	EditorInterface.get_script_editor().editor_script_changed.disconnect(_on_script_changed);
 	OS.remove_logger(_editor_log);
@@ -130,7 +140,8 @@ func _start_server() -> void:
 	var port := Settings.port();
 	_protocol.token = Settings.token();
 	var error := _server.start(port);
-	_dock.agents.show_server(port, _protocol.token, error);
+	_window.agents.show_server(port, _protocol.token, error);
+	_button.show_server(error);
 
 
 func _replace_token() -> void:
